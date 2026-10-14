@@ -14,7 +14,10 @@ import SplashScreen from '../../features/auth/screens/SplashScreen';
 import EmergencyContactsScreen from '../../features/emergency/screens/EmergencyContactsScreen';
 import EmergencySettingsScreen from '../../features/emergency/screens/EmergencySettingsScreen';
 import EmergencyAlertHistoryScreen from '../../features/emergency/screens/EmergencyAlertHistoryScreen';
+import ActiveEmergencyScreen from '../../features/emergency/screens/ActiveEmergencyScreen';
 import HealthScreen from '../../features/health/screens/HealthScreen';
+import LocationService from '../services/locationService';
+import { EmergencyCallService } from '../../features/emergency/services/emergencyCallService';
 
 export type AppStackParamList = {
   Main: undefined;
@@ -22,6 +25,7 @@ export type AppStackParamList = {
   EmergencyContacts: undefined;
   EmergencySettings: undefined;
   EmergencyAlertHistory: undefined;
+  ActiveEmergency: { event?: any } | undefined;
   Health: undefined;
   Chatbot: undefined;
 };
@@ -50,16 +54,35 @@ export const AppNavigator: React.FC = () => {
 
     const subscription = DeviceEventEmitter.addListener('HardwareSOSTriggered', async () => {
       try {
-        await emergencyService.triggerManualSos({
+        const location = await LocationService.getCurrentLocation();
+        const res = await emergencyService.triggerManualSos({
           userId: user.id,
-          deviceId: bluetoothService.getConnectedDeviceId() || 'hardware-sos',
-          latitude: 0,
-          longitude: 0,
+          deviceId: bluetoothService.getConnectedDeviceId() || 'hardware-sos-belt',
+          latitude: location.latitude,
+          longitude: location.longitude,
         });
-        Alert.alert(
-          'Emergency SOS Activated',
-          'A distress alert has been sent to your emergency contacts.'
-        );
+        // Automatically initiate priority phone call
+        let phoneToCall = res?.callDetails?.dialerPayload?.phoneNumber;
+        if (!phoneToCall) {
+          try {
+            const contacts = await emergencyService.getContacts();
+            if (contacts && contacts.length > 0) {
+              const sorted = [...contacts].sort((a, b) => a.priority - b.priority);
+              phoneToCall = sorted[0]?.phone;
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        if (phoneToCall) {
+          await EmergencyCallService.makePhoneCall(phoneToCall, 'Priority Contact');
+        } else {
+          Alert.alert(
+            '🚨 Emergency SOS Activated',
+            'A distress alert has been dispatched to emergency contacts with your current GPS coordinates.'
+          );
+        }
       } catch (err) {
         console.error('Hardware SOS trigger failed:', err);
         Alert.alert('SOS Failed', 'Unable to send the emergency alert. Please try again.');
@@ -125,6 +148,7 @@ export const AppNavigator: React.FC = () => {
       <Stack.Screen name="EmergencyContacts" component={EmergencyContactsScreen} options={{ title: 'Emergency Contacts' }} />
       <Stack.Screen name="EmergencySettings" component={EmergencySettingsScreen} options={{ title: 'Alert Settings' }} />
       <Stack.Screen name="EmergencyAlertHistory" component={EmergencyAlertHistoryScreen} options={{ title: 'Incident logs' }} />
+      <Stack.Screen name="ActiveEmergency" component={ActiveEmergencyScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Health" component={HealthScreen} options={{ title: 'Health Hub' }} />
     </Stack.Navigator>
   );

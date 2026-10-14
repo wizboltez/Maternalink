@@ -247,6 +247,30 @@ export interface IEmergencySettings extends Document {
   updatedAt: Date;
 }
 
+// Emergency Event Interface (Full Audit & Session Tracking)
+export interface IEmergencyEvent extends Document {
+  userId: mongoose.Types.ObjectId;
+  triggerType: string;
+  riskLevel: 'YELLOW' | 'ORANGE' | 'RED';
+  triggerDetails: string;
+  heartRate?: number;
+  spo2?: number;
+  temperature?: number;
+  stressScore?: number;
+  contractionStatus?: string;
+  fallDetected?: boolean;
+  latitude?: number;
+  longitude?: number;
+  locationTimestamp?: Date;
+  emergencyContactsNotified: boolean;
+  callsInitiated: boolean;
+  emergencyServiceStatus: 'none' | 'pending' | 'dispatched' | 'completed' | 'failed';
+  createdAt: Date;
+  updatedAt: Date;
+  resolvedAt?: Date;
+  status: 'active' | 'resolved' | 'cancelled';
+}
+
 const EmergencyContactSchema = new Schema<IEmergencyContact>({
   name: { type: String, required: true, trim: true },
   relation: { type: String, required: true, trim: true },
@@ -307,6 +331,37 @@ const EmergencySettingsSchema = new Schema<IEmergencySettings>(
   { timestamps: true, collection: 'emergencySettings' }
 );
 
+const EmergencyEventSchema = new Schema<IEmergencyEvent>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    triggerType: { type: String, required: true },
+    riskLevel: { type: String, enum: ['YELLOW', 'ORANGE', 'RED'], required: true },
+    triggerDetails: { type: String, required: true },
+    heartRate: { type: Number },
+    spo2: { type: Number },
+    temperature: { type: Number },
+    stressScore: { type: Number },
+    contractionStatus: { type: String },
+    fallDetected: { type: Boolean, default: false },
+    latitude: { type: Number },
+    longitude: { type: Number },
+    locationTimestamp: { type: Date },
+    emergencyContactsNotified: { type: Boolean, default: false },
+    callsInitiated: { type: Boolean, default: false },
+    emergencyServiceStatus: {
+      type: String,
+      enum: ['none', 'pending', 'dispatched', 'completed', 'failed'],
+      default: 'none',
+    },
+    resolvedAt: { type: Date },
+    status: { type: String, enum: ['active', 'resolved', 'cancelled'], default: 'active', index: true },
+  },
+  { timestamps: true, collection: 'emergency_events' }
+);
+
+// Compound index for finding active events per user
+EmergencyEventSchema.index({ userId: 1, status: 1 });
+
 // Export Models
 export const User = mongoose.model<IUser>('User', UserSchema);
 export const PregnancyProfile = mongoose.model<IPregnancyProfile>('PregnancyProfile', PregnancyProfileSchema);
@@ -318,6 +373,8 @@ export const ContractionReading = mongoose.model<IContractionReading>('Contracti
 export const EmergencyContacts = mongoose.model<IEmergencyContacts>('EmergencyContacts', EmergencyContactsSchema);
 export const EmergencyAlert = mongoose.model<IEmergencyAlert>('EmergencyAlert', EmergencyAlertSchema);
 export const EmergencySettings = mongoose.model<IEmergencySettings>('EmergencySettings', EmergencySettingsSchema);
+export const EmergencyEvent = mongoose.model<IEmergencyEvent>('EmergencyEvent', EmergencyEventSchema);
+
 
 
 // Health Sync Reading Interface (sub-document)

@@ -21,7 +21,7 @@ export interface EmergencySettings {
 export interface EmergencyAlert {
   _id: string;
   userId: string;
-  triggerType: 'SOS_BUTTON' | 'HIGH_STRESS' | 'HIGH_HEART_RATE' | 'STRONG_CONTRACTIONS' | 'ABNORMAL_FETAL_HEARTBEAT' | 'FALL_DETECTED' | 'MULTIPLE_RISK_FACTORS';
+  triggerType: string;
   severity: 'low' | 'medium' | 'high' | 'critical';
   message: string;
   sensorSnapshot: Record<string, any>;
@@ -31,6 +31,30 @@ export interface EmergencyAlert {
     push: boolean;
     whatsapp: boolean;
   };
+}
+
+export interface EmergencyEvent {
+  _id: string;
+  userId: string;
+  triggerType: string;
+  riskLevel: 'YELLOW' | 'ORANGE' | 'RED';
+  triggerDetails: string;
+  heartRate?: number;
+  spo2?: number;
+  temperature?: number;
+  stressScore?: number;
+  contractionStatus?: string;
+  fallDetected?: boolean;
+  latitude?: number;
+  longitude?: number;
+  locationTimestamp?: string;
+  emergencyContactsNotified: boolean;
+  callsInitiated: boolean;
+  emergencyServiceStatus: 'none' | 'pending' | 'dispatched' | 'completed' | 'failed';
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt?: string;
+  status: 'active' | 'resolved' | 'cancelled';
 }
 
 export const emergencyService = {
@@ -66,37 +90,62 @@ export const emergencyService = {
     return res.data;
   },
 
-  // --- History ---
-  getAlertHistory: async (userId: string): Promise<EmergencyAlert[]> => {
-    const res = await apiClient.get<EmergencyAlert[]>(`/emergency/history/${userId}`);
+  // --- Active Emergency Session ---
+  getActiveEmergency: async (userId: string): Promise<{ active: boolean; event: EmergencyEvent | null }> => {
+    const res = await apiClient.get<{ active: boolean; event: EmergencyEvent | null }>(`/emergency/active/${userId}`);
     return res.data;
   },
 
-  // --- SOS Simulation (For testing via App) ---
+  cancelEmergency: async (eventId: string, reason?: string): Promise<{ message: string; event: EmergencyEvent }> => {
+    const res = await apiClient.post<{ message: string; event: EmergencyEvent }>(`/emergency/cancel/${eventId}`, { reason });
+    return res.data;
+  },
+
+  resolveEmergency: async (eventId: string): Promise<{ message: string; event: EmergencyEvent }> => {
+    const res = await apiClient.post<{ message: string; event: EmergencyEvent }>(`/emergency/resolve/${eventId}`);
+    return res.data;
+  },
+
+  // --- History ---
+  getAlertHistory: async (userId: string): Promise<EmergencyEvent[]> => {
+    const res = await apiClient.get<EmergencyEvent[]>(`/emergency/history/${userId}`);
+    return res.data;
+  },
+
+  // --- SOS Manual Trigger ---
   triggerManualSos: async (payload: {
     userId: string;
-    deviceId: string;
-    latitude: number;
-    longitude: number;
+    deviceId?: string;
+    latitude?: number;
+    longitude?: number;
   }): Promise<any> => {
     const res = await apiClient.post('/emergency/sos', {
       ...payload,
+      deviceId: payload.deviceId || 'BELT-SW-001',
       timestamp: new Date().toISOString(),
     });
     return res.data;
   },
 
-  // --- Auto Trigger Simulation (For testing via App) ---
+  // --- Auto Trigger Simulation ---
   triggerAutoSimulation: async (payload: {
     userId: string;
     triggerType?: string;
     sensorData?: {
       maternalHeartRate?: number;
       fetalHeartRate?: number;
+      spO2?: number;
+      temperature?: number;
       stressLevel?: number;
       contractionIntensity?: number;
       contractionFrequency?: number;
       fallDetected?: boolean;
+      inactivitySeconds?: number;
+    };
+    location?: {
+      latitude: number;
+      longitude: number;
+      isLastKnown?: boolean;
     };
   }): Promise<any> => {
     const res = await apiClient.post('/emergency/auto', payload);

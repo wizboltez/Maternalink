@@ -1,6 +1,7 @@
-import { Platform, Alert } from 'react-native';
-import RNPrint from 'react-native-print';
-import ReactNativeBlobUtil from 'react-native-blob-util';
+import { Alert } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
 import contractionApi from '../../features/contraction-monitoring/api/contractionApi';
 import { API_BASE_URL } from '../config/api';
 
@@ -13,28 +14,35 @@ export async function printSessionPdf(sessionId: string): Promise<void> {
     }
 
     const fileName = `maternalink_session_${sessionId}.pdf`;
-    const cachePath = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/${fileName}`;
+    const localUri = `${FileSystem.cacheDirectory}${fileName}`;
 
-    const response = await ReactNativeBlobUtil.config({
-      path: cachePath,
-      fileCache: true,
-      appendExt: 'pdf',
-    }).fetch('GET', `${API_BASE_URL}/monitoring/export/pdf/${sessionId}`, {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/pdf',
-    });
+    const downloadRes = await FileSystem.downloadAsync(
+      `${API_BASE_URL}/monitoring/export/pdf/${sessionId}`,
+      localUri,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/pdf',
+        },
+      }
+    );
 
-    const status = response.info().status;
-    if (status !== 200) {
-      throw new Error(`Server returned status ${status}`);
+    if (downloadRes.status !== 200) {
+      throw new Error(`Server returned status ${downloadRes.status}`);
     }
 
-    const filePath = response.path();
-
-    if (Platform.OS === 'android') {
-      await RNPrint.print({ filePath, jobName: 'Maternalink Session Report' });
-    } else {
-      await RNPrint.print({ filePath });
+    try {
+      await Print.printAsync({ uri: downloadRes.uri });
+    } catch (printErr) {
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(downloadRes.uri, {
+          mimeType: 'application/pdf',
+          dialogTitle: 'Maternalink Session Report',
+          UTI: 'com.adobe.pdf',
+        });
+      } else {
+        throw printErr;
+      }
     }
   } catch (err: any) {
     Alert.alert(
@@ -53,28 +61,35 @@ export async function printAllSessionsPdf(): Promise<void> {
     }
 
     const fileName = 'maternalink_full_history.pdf';
-    const cachePath = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/${fileName}`;
+    const localUri = `${FileSystem.cacheDirectory}${fileName}`;
 
-    const response = await ReactNativeBlobUtil.config({
-      path: cachePath,
-      fileCache: true,
-      appendExt: 'pdf',
-    }).fetch('GET', `${API_BASE_URL}/monitoring/export/pdf-all`, {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/pdf',
-    });
+    const downloadRes = await FileSystem.downloadAsync(
+      `${API_BASE_URL}/monitoring/export/pdf-all`,
+      localUri,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/pdf',
+        },
+      }
+    );
 
-    const status = response.info().status;
-    if (status !== 200) {
-      throw new Error(`Server returned status ${status}`);
+    if (downloadRes.status !== 200) {
+      throw new Error(`Server returned status ${downloadRes.status}`);
     }
 
-    const filePath = response.path();
-
-    if (Platform.OS === 'android') {
-      await RNPrint.print({ filePath, jobName: 'Maternalink Full Session History' });
-    } else {
-      await RNPrint.print({ filePath });
+    try {
+      await Print.printAsync({ uri: downloadRes.uri });
+    } catch (printErr) {
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(downloadRes.uri, {
+          mimeType: 'application/pdf',
+          dialogTitle: 'Maternalink Full Session History',
+          UTI: 'com.adobe.pdf',
+        });
+      } else {
+        throw printErr;
+      }
     }
   } catch (err: any) {
     Alert.alert(
@@ -83,3 +98,4 @@ export async function printAllSessionsPdf(): Promise<void> {
     );
   }
 }
+

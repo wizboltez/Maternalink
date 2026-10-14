@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { env } from './config/env';
-import { User, EmergencyContacts, EmergencySettings, EmergencyAlert } from './infrastructure/database/models';
+import { User, EmergencyContacts, EmergencySettings, EmergencyEvent } from './infrastructure/database/models';
 import { AlertEngine } from './application/services/AlertEngine';
 import { EmergencyService } from './application/services/EmergencyService';
 
@@ -8,27 +8,24 @@ async function simulate() {
   try {
     console.log('🔌 Connecting to MongoDB...');
     await mongoose.connect(env.MONGODB_URI);
-    console.log('✅ Connected successfully.');
+    console.log('✅ Connected successfully to database.\n');
 
     // 1. Find or create a test user
     let user = await User.findOne({ email: 'sarah.test@maternalink.com' });
     if (!user) {
-      console.log('➕ Creating a new test patient user...');
+      console.log('👤 Creating test patient Sarah Jenkins...');
       user = new User({
         email: 'sarah.test@maternalink.com',
-        password: 'password123', // Not running bcrypt check for simple seed
+        password: 'password123',
         name: 'Sarah Jenkins',
         age: 28,
         role: 'mother',
       });
       await user.save();
     }
-    console.log(`👤 Active User: ${user.name} (ID: ${user._id})`);
-
     const userId = user._id.toString();
 
-    // 2. Set up Emergency settings for this user
-    console.log('⚙️ Configuring emergency settings...');
+    // 2. Set up Emergency Settings & Contacts
     await EmergencySettings.findOneAndUpdate(
       { userId: user._id },
       {
@@ -40,23 +37,20 @@ async function simulate() {
       },
       { upsert: true, new: true }
     );
-    console.log('✅ Settings saved.');
 
-    // 3. Set up Emergency contacts list for this user
-    console.log('👥 Seeding emergency contacts list...');
     const contactsPayload = [
       {
         name: 'John Jenkins (Husband)',
         relation: 'Husband',
-        phone: '+15551234567',
-        whatsapp: '+15551234567',
+        phone: '+919876543210',
+        whatsapp: '+919876543210',
         priority: 1,
       },
       {
-        name: 'Dr. Evelyn Carter (Obstetrician)',
+        name: 'Dr. Evelyn Carter (OB/GYN)',
         relation: 'Doctor',
-        phone: '+15559876543',
-        whatsapp: '+15559876543',
+        phone: '+919876543211',
+        whatsapp: '+919876543211',
         priority: 2,
       },
     ];
@@ -66,93 +60,98 @@ async function simulate() {
       { userId: user._id, contacts: contactsPayload },
       { upsert: true, new: true }
     );
-    console.log('✅ Emergency contacts list seeded successfully.');
 
-    console.log('\n--- SIMULATION 1: Manual SOS Button Trigger ---');
-    console.log('Double press signal received from ESP32...');
+    console.log('================================================================');
+    console.log('SCENARIO 1: Manual SOS Button Trigger (RED Risk Level)');
+    console.log('================================================================');
     const manualResult = await EmergencyService.processAlert({
       userId,
       triggerType: 'SOS_BUTTON',
       sensorSnapshot: { deviceId: 'belt_esp32_0987', batteryLevel: 85 },
-      location: { latitude: 37.7749, longitude: -122.4194 },
+      location: { latitude: 28.6139, longitude: 77.2090 },
+      customMessage: 'Manual SOS button double pressed on belt.',
     });
-    console.log('Alert saved to database:', manualResult.alert._id);
-    console.log('Notifications sent flags:', manualResult.alert.notificationsSent);
+    console.log(`✓ Risk Level: ${manualResult.riskLevel}`);
+    console.log(`✓ Event ID: ${manualResult.event._id}`);
+    console.log(`✓ WhatsApp Sent: ${manualResult.whatsappSent}`);
+    console.log(`✓ Call Initiated: ${manualResult.callInitiated}`);
+    console.log(`✓ Emergency Service Status: ${manualResult.event.emergencyServiceStatus}\n`);
 
-    console.log('\n--- SIMULATION 2: Automatic Trigger (Single Condition: Fall Detected) ---');
-    console.log('Sensor analytics reports fallDetected = true...');
-    const sensorSnapshotFall = {
-      fallDetected: true,
-      maternalHeartRate: 98,
-      stressLevel: 45,
-    };
-    
-    // Analyze using AlertEngine
-    const fallAnalysis = AlertEngine.analyze(sensorSnapshotFall);
-    if (fallAnalysis) {
-      console.log(`🚨 Alert Engine triggered: ${fallAnalysis.triggerType} (Severity: ${fallAnalysis.severity})`);
-      const fallResult = await EmergencyService.processAlert({
+    console.log('================================================================');
+    console.log('SCENARIO 2: Deduplication Test (Duplicate Trigger within 30s)');
+    console.log('================================================================');
+    const dedupResult = await EmergencyService.processAlert({
+      userId,
+      triggerType: 'SOS_BUTTON',
+      sensorSnapshot: { deviceId: 'belt_esp32_0987', batteryLevel: 84 },
+      location: { latitude: 28.6140, longitude: 77.2091 },
+      customMessage: 'Manual SOS repeated within 5 seconds.',
+    });
+    console.log(`✓ Is Deduplicated: ${dedupResult.isDeduplicated}`);
+    console.log(`✓ Same Event Reused: ${dedupResult.event._id.toString() === manualResult.event._id.toString()}\n`);
+
+    console.log('================================================================');
+    console.log('SCENARIO 3: Automatic Fall + Inactivity (RED Risk Level)');
+    console.log('================================================================');
+    const fallSnapshot = { fallDetected: true, inactivitySeconds: 30, maternalHeartRate: 110 };
+    const fallAnalysis = AlertEngine.analyze(fallSnapshot)!;
+    console.log(`Alert Engine Output: ${fallAnalysis.triggerType} -> Risk: ${fallAnalysis.riskLevel}`);
+    const fallResult = await EmergencyService.processAlert({
+      userId,
+      triggerType: fallAnalysis.triggerType,
+      riskLevel: fallAnalysis.riskLevel,
+      sensorSnapshot: fallSnapshot,
+      location: { latitude: 28.6139, longitude: 77.2090 },
+      customMessage: fallAnalysis.message,
+    });
+    console.log(`✓ Event Created: ${fallResult.event._id}\n`);
+
+    console.log('================================================================');
+    console.log('SCENARIO 4: Yellow Warning Level (Mild Abnormality - Monitor)');
+    console.log('================================================================');
+    const yellowSnapshot = { maternalHeartRate: 105, spO2: 94 };
+    const yellowAnalysis = AlertEngine.analyze(yellowSnapshot)!;
+    console.log(`Alert Engine Output: ${yellowAnalysis.triggerType} -> Risk: ${yellowAnalysis.riskLevel}`);
+    const yellowResult = await EmergencyService.processAlert({
+      userId,
+      triggerType: yellowAnalysis.triggerType,
+      riskLevel: yellowAnalysis.riskLevel,
+      sensorSnapshot: yellowSnapshot,
+      customMessage: yellowAnalysis.message,
+    });
+    console.log(`✓ Risk Level: ${yellowResult.riskLevel}`);
+    console.log(`✓ Contacts Notified: ${yellowResult.whatsappSent} (Expected: false for Yellow)\n`);
+
+    console.log('================================================================');
+    console.log('SCENARIO 5: Emergency Resolution & Cancellation');
+    console.log('================================================================');
+    const activeEventBefore = await EmergencyService.getActiveEmergency(userId);
+    console.log(`Active Event Found: ${activeEventBefore?._id}`);
+    if (activeEventBefore) {
+      const cancelledEvent = await EmergencyService.cancelEmergencyEvent(
+        activeEventBefore._id.toString(),
         userId,
-        triggerType: fallAnalysis.triggerType,
-        sensorSnapshot: sensorSnapshotFall,
-        customMessage: fallAnalysis.message,
-      });
-      console.log('Alert saved to database:', fallResult.alert._id);
-      console.log('Notifications sent flags:', fallResult.alert.notificationsSent);
+        'Simulation test: Patient marked safe.'
+      );
+      console.log(`✓ Event Status After Cancellation: ${cancelledEvent.status}\n`);
     }
 
-    console.log('\n--- SIMULATION 3: Automatic Trigger (Multiple Risk Factors) ---');
-    console.log('Sensor analytics reports heartRate = 125 bpm AND stressLevel = 85%...');
-    const sensorSnapshotMulti = {
-      fallDetected: false,
-      maternalHeartRate: 128,
-      stressLevel: 88,
-      fetalHeartRate: 145,
-    };
-
-    // Analyze using AlertEngine
-    const multiAnalysis = AlertEngine.analyze(sensorSnapshotMulti);
-    if (multiAnalysis) {
-      console.log(`🚨 Alert Engine triggered: ${multiAnalysis.triggerType} (Severity: ${multiAnalysis.severity})`);
-      const multiResult = await EmergencyService.processAlert({
-        userId,
-        triggerType: multiAnalysis.triggerType,
-        sensorSnapshot: sensorSnapshotMulti,
-        customMessage: multiAnalysis.message,
-      });
-      console.log('Alert saved to database:', multiResult.alert._id);
-      console.log('Notifications sent flags:', multiResult.alert.notificationsSent);
-    }
-
-    console.log('\n--- SIMULATION 4: Normal Sensor Data (No Trigger) ---');
-    console.log('Sensor analytics reports vitals are normal...');
-    const sensorSnapshotNormal = {
-      fallDetected: false,
-      maternalHeartRate: 75,
-      stressLevel: 30,
-      fetalHeartRate: 135,
-    };
-
-    const normalAnalysis = AlertEngine.analyze(sensorSnapshotNormal);
-    if (!normalAnalysis) {
-      console.log('✅ Alert Engine verified: Readings normal, no alerts generated.');
-    } else {
-      console.warn('⚠️ Alert Engine triggered unexpectedly on normal data:', normalAnalysis);
-    }
-
-    // 5. Fetch alert history for the user
-    console.log('\n--- FETCH HISTORY LOGS ---');
-    const logs = await EmergencyAlert.find({ userId: user._id }).sort({ createdAt: -1 });
-    console.log(`📋 Total Alerts in database for Sarah: ${logs.length}`);
-    logs.forEach((log) => {
-      console.log(`- [${log.createdAt.toISOString()}] Trigger: ${log.triggerType}, Severity: ${log.severity}, Status: ${log.status}`);
+    console.log('================================================================');
+    console.log('SUMMARY AUDIT TRAIL LOGS');
+    console.log('================================================================');
+    const allEvents = await EmergencyEvent.find({ userId: user._id }).sort({ createdAt: -1 });
+    console.log(`Total Emergency Audit Events logged for Sarah: ${allEvents.length}`);
+    allEvents.forEach((ev, idx) => {
+      console.log(
+        `${idx + 1}. [${ev.createdAt.toISOString()}] Trigger: ${ev.triggerType} | Risk: ${ev.riskLevel} | Status: ${ev.status}`
+      );
     });
 
     console.log('\n🔌 Disconnecting from MongoDB...');
     await mongoose.disconnect();
-    console.log('✅ Simulation completed successfully.');
+    console.log('✅ Emergency Response System Simulation Completed Successfully.');
   } catch (error) {
-    console.error('❌ Error during simulation:', error);
+    console.error('❌ Error during emergency simulation:', error);
     try { await mongoose.disconnect(); } catch {}
   }
 }

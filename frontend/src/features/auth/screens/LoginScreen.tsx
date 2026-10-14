@@ -21,7 +21,8 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     try {
       await login(email.trim().toLowerCase(), password);
     } catch (err: any) {
-      Alert.alert('Login Failed', err.response?.data?.error || 'Unable to sign in. Check your credentials.');
+      const msg = err.response?.data?.details?.[0]?.message || err.response?.data?.error || 'Unable to sign in. Check your credentials.';
+      Alert.alert('Login Failed', msg);
     } finally {
       setLoading(false);
     }

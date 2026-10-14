@@ -5,12 +5,15 @@
   "description": "Maternalink monorepo — exercise/chat API and shared tooling",
   "main": "app.js",
   "scripts": {
+    "backend": "npm --prefix backend run dev",
+    "frontend": "npm --prefix frontend start",
     "chatbot:start": "node app.js",
     "chatbot:dev": "nodemon app.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
+    "expo": "^57.0.2",
     "express": "^4.18.2",
     "mongodb": "^6.21.0",
     "twilio": "^6.0.2"

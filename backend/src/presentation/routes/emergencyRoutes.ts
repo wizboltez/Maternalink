@@ -15,6 +15,11 @@ const router = Router();
 router.post('/sos', validate(sosAlertSchema), EmergencyController.triggerSos);
 router.post('/auto', validate(autoAlertSchema), EmergencyController.triggerAuto);
 
+// --- Active Emergency State Session ---
+router.get('/active/:userId', authMiddleware as any, EmergencyController.getActiveEmergency);
+router.post('/cancel/:eventId', authMiddleware as any, EmergencyController.cancelEmergency);
+router.post('/resolve/:eventId', authMiddleware as any, EmergencyController.resolveEmergency);
+
 // --- Alerts Log History ---
 router.get('/history/:userId', authMiddleware as any, EmergencyController.getHistory);
 

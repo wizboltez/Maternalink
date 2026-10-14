@@ -1,5 +1,6 @@
-import { Platform } from 'react-native';
-import Tts from 'react-native-tts';
+import { Platform, NativeModules } from 'react-native';
+
+const Tts = NativeModules.TextToSpeech ? require('react-native-tts').default : null;
 
 export type LanguageCode = 'en' | 'es' | 'fr';
 
@@ -83,6 +84,10 @@ export class VoiceSpeechEngine {
       return;
     }
     if (Platform.OS === 'web') return;
+    if (!Tts) {
+      this.ttsReady = false;
+      return;
+    }
 
     try {
       await Tts.getInitStatus();
@@ -116,7 +121,7 @@ export class VoiceSpeechEngine {
       try {
         if (hasWebSpeech()) {
           (globalThis as WebSpeechWindow).speechSynthesis?.cancel();
-        } else {
+        } else if (Tts) {
           Tts.stop();
         }
       } catch {
@@ -131,7 +136,7 @@ export class VoiceSpeechEngine {
 
   public async setLanguage(lang: LanguageCode) {
     this.currentLanguage = lang;
-    if (this.ttsReady && !hasWebSpeech()) {
+    if (this.ttsReady && !hasWebSpeech() && Tts) {
       try {
         await Tts.setDefaultLanguage(LANG_MAP[lang]);
       } catch {
@@ -176,8 +181,12 @@ export class VoiceSpeechEngine {
     if (!this.ttsReady) return;
     this.isSpeaking = true;
     try {
-      Tts.stop();
-      Tts.speak(message);
+      if (Tts) {
+        Tts.stop();
+        Tts.speak(message);
+      } else {
+        this.isSpeaking = false;
+      }
     } catch {
       this.isSpeaking = false;
     }

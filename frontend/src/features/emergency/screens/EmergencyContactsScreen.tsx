@@ -296,7 +296,7 @@ export const EmergencyContactsScreen: React.FC = () => {
 
               <BodyText style={styles.inputLabel}>Phone Number</BodyText>
               <TextInput
-                placeholder="e.g. +15551234567"
+                placeholder="e.g. +917558726679"
                 placeholderTextColor={Theme.colors.textMuted}
                 keyboardType="phone-pad"
                 value={phone}
@@ -306,7 +306,7 @@ export const EmergencyContactsScreen: React.FC = () => {
 
               <BodyText style={styles.inputLabel}>WhatsApp Number</BodyText>
               <TextInput
-                placeholder="e.g. +15551234567"
+                placeholder="e.g. +917558726679"
                 placeholderTextColor={Theme.colors.textMuted}
                 keyboardType="phone-pad"
                 value={whatsapp}

@@ -35,7 +35,8 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
         age: ageNum,
       });
     } catch (err: any) {
-      Alert.alert('Registration Failed', err.response?.data?.error || 'Unable to create account.');
+      const msg = err.response?.data?.details?.[0]?.message || err.response?.data?.error || 'Unable to create account.';
+      Alert.alert('Registration Failed', msg);
     } finally {
       setLoading(false);
     }

@@ -3,15 +3,13 @@ import { View, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Aler
 import Theme from '../../../core/theme/theme';
 import { Heading, Subheading, BodyText, Caption } from '../../../core/components/Typography';
 import { Card } from '../../../core/components/Card';
-import { Button } from '../../../core/components/Button';
 import { useAuth } from '../../../core/context/AuthContext';
-import { emergencyService, EmergencyAlert } from '../services/emergencyService';
+import { emergencyService, EmergencyEvent } from '../services/emergencyService';
 
 export const EmergencyAlertHistoryScreen: React.FC = () => {
   const { user } = useAuth();
-  const [alerts, setAlerts] = useState<EmergencyAlert[]>([]);
+  const [alerts, setAlerts] = useState<EmergencyEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [expandedAlertId, setExpandedAlertId] = useState<string | null>(null);
 
   useEffect(() => {
     if (user?.id) {
@@ -26,23 +24,21 @@ export const EmergencyAlertHistoryScreen: React.FC = () => {
       const data = await emergencyService.getAlertHistory(user.id);
       setAlerts(data);
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.error || 'Failed to load alert logs.');
+      Alert.alert('Error', error.response?.data?.error || 'Failed to load emergency history logs.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const getSeverityStyle = (severity: string) => {
-    switch (severity) {
-      case 'critical':
-        return { color: Theme.colors.danger, bg: Theme.colors.danger + '12', label: 'CRITICAL' };
-      case 'high':
-        return { color: Theme.colors.warning, bg: Theme.colors.warning + '12', label: 'HIGH RISK' };
-      case 'medium':
-        return { color: Theme.colors.info, bg: Theme.colors.info + '12', label: 'MEDIUM' };
-      case 'low':
+  const getRiskStyle = (riskLevel?: string) => {
+    switch (riskLevel) {
+      case 'RED':
+        return { color: Theme.colors.danger, bg: Theme.colors.danger + '18', label: 'RED — EMERGENCY' };
+      case 'ORANGE':
+        return { color: Theme.colors.warning, bg: Theme.colors.warning + '18', label: 'ORANGE — ALERT' };
+      case 'YELLOW':
       default:
-        return { color: Theme.colors.success, bg: Theme.colors.success + '12', label: 'MINOR' };
+        return { color: Theme.colors.info, bg: Theme.colors.info + '18', label: 'YELLOW — MONITOR' };
     }
   };
 
@@ -50,19 +46,11 @@ export const EmergencyAlertHistoryScreen: React.FC = () => {
     return type.replace(/_/g, ' ');
   };
 
-  const toggleExpand = (id: string) => {
-    if (expandedAlertId === id) {
-      setExpandedAlertId(null);
-    } else {
-      setExpandedAlertId(id);
-    }
-  };
-
   if (isLoading && alerts.length === 0) {
     return (
       <View style={styles.centered}>
         <ActivityIndicator size="large" color={Theme.colors.primary} />
-        <BodyText style={styles.loadingText}>Fetching alert history...</BodyText>
+        <BodyText style={styles.loadingText}>Fetching emergency logs...</BodyText>
       </View>
     );
   }
@@ -71,7 +59,7 @@ export const EmergencyAlertHistoryScreen: React.FC = () => {
     <View style={styles.container}>
       <View style={styles.header}>
         <Heading style={styles.title}>Emergency History</Heading>
-        <BodyText style={styles.subtitle}>Past incident reports and biometrics</BodyText>
+        <BodyText style={styles.subtitle}>Audit trail of emergency incidents and biometric telemetry</BodyText>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -80,13 +68,12 @@ export const EmergencyAlertHistoryScreen: React.FC = () => {
             <Subheading style={styles.emptyIcon}>🛡️</Subheading>
             <Subheading style={styles.emptyTitle}>All Vitals Clear</Subheading>
             <Caption style={styles.emptyText}>
-              No emergency alerts have been logged for your profile. Your maternal belt readings are safe.
+              No emergency incidents logged. Your belt telemetry and maternal health status are normal.
             </Caption>
           </Card>
         ) : (
           alerts.map((alert) => {
-            const sev = getSeverityStyle(alert.severity);
-            const isExpanded = expandedAlertId === alert._id;
+            const risk = getRiskStyle(alert.riskLevel);
             const formattedDate = new Date(alert.createdAt).toLocaleString(undefined, {
               month: 'short',
               day: 'numeric',
@@ -101,110 +88,40 @@ export const EmergencyAlertHistoryScreen: React.FC = () => {
                     <Subheading style={styles.alertTitle}>
                       {formatTriggerLabel(alert.triggerType)}
                     </Subheading>
-                    <Caption style={styles.alertTime}>{formattedDate}</Caption>
+                    <Caption style={styles.alertTime}>{formattedDate} • Status: {alert.status.toUpperCase()}</Caption>
                   </View>
-                  <View style={[styles.badge, { backgroundColor: sev.bg }]}>
-                    <Caption style={{ color: sev.color, fontWeight: 'bold', fontSize: 10 }}>
-                      {sev.label}
+                  <View style={[styles.badge, { backgroundColor: risk.bg }]}>
+                    <Caption style={{ color: risk.color, fontWeight: 'bold', fontSize: 10 }}>
+                      {risk.label}
                     </Caption>
                   </View>
                 </View>
 
-                <BodyText style={styles.alertMessage}>{alert.message}</BodyText>
+                <BodyText style={styles.alertMessage}>{alert.triggerDetails}</BodyText>
 
-                {/* Delivery Channels status row */}
+                {/* Dispatch Status */}
                 <View style={styles.deliveryRow}>
-                  <Caption style={styles.deliveryTitle}>Dispatched:</Caption>
-                  <View style={styles.statusBadge}>
-                    <Caption style={alert.notificationsSent.whatsapp ? styles.activeStatus : styles.inactiveStatus}>
-                      {alert.notificationsSent.whatsapp ? '✅ WhatsApp Contact' : '❌ WhatsApp Contact'}
-                    </Caption>
-                  </View>
-                  <View style={[styles.statusBadge, { marginLeft: Theme.spacing.sm }]}>
-                    <Caption style={alert.notificationsSent.push ? styles.activeStatus : styles.inactiveStatus}>
-                      {alert.notificationsSent.push ? '✅ App Push' : '❌ App Push'}
-                    </Caption>
-                  </View>
+                  <Caption style={styles.deliveryTitle}>Status:</Caption>
+                  <Caption style={alert.emergencyContactsNotified ? styles.activeStatus : styles.inactiveStatus}>
+                    {alert.emergencyContactsNotified ? '✅ Contacts Notified' : 'ℹ️ Contacts Not Notified'}
+                  </Caption>
+                  <Caption style={[alert.callsInitiated ? styles.activeStatus : styles.inactiveStatus, { marginLeft: 8 }]}>
+                    {alert.callsInitiated ? '📞 Call Initiated' : '📞 No Direct Call'}
+                  </Caption>
                 </View>
 
-                {/* Expandable Biometrics section */}
-                {Object.keys(alert.sensorSnapshot).length > 0 && (
-                  <View style={styles.expandableSection}>
-                    <TouchableOpacity
-                      onPress={() => toggleExpand(alert._id)}
-                      style={styles.expandHeader}
-                    >
-                      <Subheading style={styles.expandTitle}>
-                        {isExpanded ? '▼ Hide Sensor Telemetry' : '▶ View Sensor Telemetry'}
-                      </Subheading>
-                    </TouchableOpacity>
-
-                    {isExpanded && (
-                      <View style={styles.snapshotGrid}>
-                        {alert.sensorSnapshot.maternalHeartRate !== undefined && (
-                          <View style={styles.gridCell}>
-                            <Caption style={styles.cellLabel}>Mother HR</Caption>
-                            <BodyText style={styles.cellVal}>
-                              {alert.sensorSnapshot.maternalHeartRate} bpm
-                            </BodyText>
-                          </View>
-                        )}
-                        {alert.sensorSnapshot.fetalHeartRate !== undefined && (
-                          <View style={styles.gridCell}>
-                            <Caption style={styles.cellLabel}>Fetal HR</Caption>
-                            <BodyText style={styles.cellVal}>
-                              {alert.sensorSnapshot.fetalHeartRate} bpm
-                            </BodyText>
-                          </View>
-                        )}
-                        {alert.sensorSnapshot.stressLevel !== undefined && (
-                          <View style={styles.gridCell}>
-                            <Caption style={styles.cellLabel}>Stress Level</Caption>
-                            <BodyText style={styles.cellVal}>
-                              {alert.sensorSnapshot.stressLevel}%
-                            </BodyText>
-                          </View>
-                        )}
-                        {alert.sensorSnapshot.contractionIntensity !== undefined && (
-                          <View style={styles.gridCell}>
-                            <Caption style={styles.cellLabel}>Intensity</Caption>
-                            <BodyText style={styles.cellVal}>
-                              {alert.sensorSnapshot.contractionIntensity}%
-                            </BodyText>
-                          </View>
-                        )}
-                        {alert.sensorSnapshot.contractionFrequency !== undefined && (
-                          <View style={styles.gridCell}>
-                            <Caption style={styles.cellLabel}>Freq / hour</Caption>
-                            <BodyText style={styles.cellVal}>
-                              {alert.sensorSnapshot.contractionFrequency}
-                            </BodyText>
-                          </View>
-                        )}
-                        {alert.sensorSnapshot.fallDetected !== undefined && (
-                          <View style={styles.gridCell}>
-                            <Caption style={styles.cellLabel}>Fall Vector</Caption>
-                            <BodyText style={[styles.cellVal, { color: alert.sensorSnapshot.fallDetected ? Theme.colors.danger : Theme.colors.success }]}>
-                              {alert.sensorSnapshot.fallDetected ? 'FALL DETECTED' : 'CLEAR'}
-                            </BodyText>
-                          </View>
-                        )}
-                      </View>
-                    )}
+                {/* Vitals Summary if available */}
+                {(alert.heartRate || alert.spo2 || alert.temperature || alert.stressScore) && (
+                  <View style={styles.vitalsRow}>
+                    {alert.heartRate ? <Caption style={styles.vitalText}>❤️ {alert.heartRate} BPM</Caption> : null}
+                    {alert.spo2 ? <Caption style={styles.vitalText}>🫁 {alert.spo2}% SpO2</Caption> : null}
+                    {alert.temperature ? <Caption style={styles.vitalText}>🌡 {alert.temperature}°C</Caption> : null}
+                    {alert.stressScore ? <Caption style={styles.vitalText}>🧠 {alert.stressScore}/100 Stress</Caption> : null}
                   </View>
                 )}
               </Card>
             );
           })
-        )}
-
-        {alerts.length > 0 && (
-          <Button
-            title="Refresh Logs"
-            variant="outline"
-            onPress={loadHistory}
-            style={styles.refreshBtn}
-          />
         )}
       </ScrollView>
     </View>
@@ -212,37 +129,115 @@ export const EmergencyAlertHistoryScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Theme.colors.background },
-  header: { paddingHorizontal: Theme.spacing.xl, paddingTop: Theme.spacing.xxl, paddingBottom: Theme.spacing.md },
-  title: { color: Theme.colors.primaryDark },
-  subtitle: { color: Theme.colors.textSecondary, marginTop: Theme.spacing.xs },
-  centered: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  loadingText: { marginTop: Theme.spacing.sm, color: Theme.colors.textSecondary },
-  scroll: { padding: Theme.spacing.xl, paddingBottom: 100 },
-  emptyCard: { padding: Theme.spacing.xl, alignItems: 'center', backgroundColor: Theme.colors.accentLight + '30', borderStyle: 'solid', borderWidth: 1, borderColor: Theme.colors.accent + '30' },
-  emptyIcon: { fontSize: 40, marginBottom: Theme.spacing.md },
-  emptyTitle: { color: Theme.colors.accent, marginBottom: Theme.spacing.sm },
-  emptyText: { textAlign: 'center', color: Theme.colors.textSecondary, lineHeight: 18 },
-  alertCard: { padding: Theme.spacing.lg, marginBottom: Theme.spacing.md },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', borderBottomWidth: 1, borderBottomColor: Theme.colors.divider, paddingBottom: Theme.spacing.xs, marginBottom: Theme.spacing.sm },
-  titleCol: { flex: 1 },
-  alertTitle: { color: Theme.colors.text, fontWeight: '700' },
-  alertTime: { color: Theme.colors.textMuted, marginTop: 2 },
-  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: Theme.borders.radius.xs },
-  alertMessage: { color: Theme.colors.textSecondary, lineHeight: 20, fontSize: Theme.typography.sizes.sm },
-  deliveryRow: { flexDirection: 'row', alignItems: 'center', marginTop: Theme.spacing.md, paddingTop: Theme.spacing.sm, borderTopWidth: 1, borderTopColor: Theme.colors.divider },
-  deliveryTitle: { color: Theme.colors.textMuted, fontSize: 11, marginRight: Theme.spacing.sm },
-  statusBadge: { backgroundColor: Theme.colors.background, paddingHorizontal: 6, paddingVertical: 2, borderRadius: Theme.borders.radius.xs, borderWidth: 1, borderColor: Theme.colors.divider },
-  activeStatus: { color: Theme.colors.success, fontSize: 10, fontWeight: '600' },
-  inactiveStatus: { color: Theme.colors.textMuted, fontSize: 10, fontWeight: '600' },
-  expandableSection: { marginTop: Theme.spacing.sm },
-  expandHeader: { paddingVertical: Theme.spacing.sm },
-  expandTitle: { color: Theme.colors.primary, fontSize: Theme.typography.sizes.sm, fontWeight: '600' },
-  snapshotGrid: { flexDirection: 'row', flexWrap: 'wrap', backgroundColor: Theme.colors.background, padding: Theme.spacing.sm, borderRadius: Theme.borders.radius.md, borderWidth: 1, borderColor: Theme.colors.divider, marginTop: Theme.spacing.xs },
-  gridCell: { width: '50%', paddingVertical: 4, paddingHorizontal: Theme.spacing.sm },
-  cellLabel: { color: Theme.colors.textMuted, fontSize: 10 },
-  cellVal: { color: Theme.colors.text, fontSize: Theme.typography.sizes.sm, fontWeight: 'bold', marginTop: 2 },
-  refreshBtn: { marginTop: Theme.spacing.md, marginBottom: Theme.spacing.xl },
+  container: {
+    flex: 1,
+    backgroundColor: Theme.colors.background,
+  },
+  header: {
+    paddingHorizontal: Theme.spacing.lg,
+    paddingTop: Theme.spacing.md,
+    paddingBottom: Theme.spacing.sm,
+  },
+  title: {
+    fontSize: Theme.typography.sizes.xl,
+    color: Theme.colors.primaryDark,
+  },
+  subtitle: {
+    color: Theme.colors.textSecondary,
+    fontSize: Theme.typography.sizes.sm,
+  },
+  scroll: {
+    padding: Theme.spacing.lg,
+    paddingBottom: Theme.spacing.xxl,
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: Theme.spacing.sm,
+    color: Theme.colors.textSecondary,
+  },
+  emptyCard: {
+    alignItems: 'center',
+    padding: Theme.spacing.xl,
+    marginTop: Theme.spacing.lg,
+  },
+  emptyIcon: {
+    fontSize: 36,
+    marginBottom: Theme.spacing.sm,
+  },
+  emptyTitle: {
+    fontWeight: Theme.typography.weights.bold,
+    marginBottom: Theme.spacing.xs,
+  },
+  emptyText: {
+    textAlign: 'center',
+    color: Theme.colors.textSecondary,
+  },
+  alertCard: {
+    marginBottom: Theme.spacing.md,
+    padding: Theme.spacing.md,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: Theme.spacing.xs,
+  },
+  titleCol: {
+    flex: 1,
+    marginRight: Theme.spacing.sm,
+  },
+  alertTitle: {
+    fontSize: Theme.typography.sizes.md,
+    fontWeight: Theme.typography.weights.bold,
+    textTransform: 'capitalize',
+  },
+  alertTime: {
+    color: Theme.colors.textSecondary,
+    fontSize: Theme.typography.sizes.xs,
+  },
+  badge: {
+    paddingHorizontal: Theme.spacing.sm,
+    paddingVertical: 2,
+    borderRadius: Theme.borders.radius.sm,
+  },
+  alertMessage: {
+    fontSize: Theme.typography.sizes.sm,
+    color: Theme.colors.text,
+    marginVertical: Theme.spacing.xs,
+  },
+  deliveryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: Theme.spacing.xs,
+  },
+  deliveryTitle: {
+    marginRight: Theme.spacing.xs,
+    fontWeight: 'bold',
+  },
+  activeStatus: {
+    color: Theme.colors.success,
+    fontWeight: 'bold',
+  },
+  inactiveStatus: {
+    color: Theme.colors.textSecondary,
+  },
+  vitalsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: Theme.colors.divider,
+  },
+  vitalText: {
+    fontWeight: 'bold',
+    color: Theme.colors.text,
+  },
 });
 
 export default EmergencyAlertHistoryScreen;

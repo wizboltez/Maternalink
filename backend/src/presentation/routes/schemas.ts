@@ -107,9 +107,9 @@ export const postReadingSchema = z.object({
 export const sosAlertSchema = z.object({
   body: z.object({
     userId: z.string().length(24, 'Invalid User ID format.'),
-    deviceId: z.string().min(1, 'Device identifier is required.'),
-    latitude: z.number().min(-90).max(90),
-    longitude: z.number().min(-180).max(180),
+    deviceId: z.string().optional(),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
     timestamp: z.string().refine((val) => !isNaN(Date.parse(val)), {
       message: 'Timestamp must be a valid date string.',
     }).optional(),
@@ -123,6 +123,8 @@ export const autoAlertSchema = z.object({
       'SOS_BUTTON',
       'HIGH_STRESS',
       'HIGH_HEART_RATE',
+      'LOW_SPO2',
+      'HIGH_TEMPERATURE',
       'STRONG_CONTRACTIONS',
       'ABNORMAL_FETAL_HEARTBEAT',
       'FALL_DETECTED',
@@ -131,13 +133,22 @@ export const autoAlertSchema = z.object({
     sensorData: z.object({
       maternalHeartRate: z.number().optional(),
       fetalHeartRate: z.number().optional(),
+      spO2: z.number().optional(),
+      temperature: z.number().optional(),
       stressLevel: z.number().optional(),
       contractionIntensity: z.number().optional(),
       contractionFrequency: z.number().optional(),
       fallDetected: z.boolean().optional(),
+      inactivitySeconds: z.number().optional(),
+    }).optional(),
+    location: z.object({
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+      isLastKnown: z.boolean().optional(),
     }).optional(),
   }),
 });
+
 
 export const saveContactSchema = z.object({
   body: z.object({

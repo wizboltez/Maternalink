@@ -1,17 +1,35 @@
+import EMERGENCY_THRESHOLDS from '../../config/emergencyThresholds';
+
 export interface SensorData {
   maternalHeartRate?: number;
   fetalHeartRate?: number;
+  spO2?: number;
+  temperature?: number;
   stressLevel?: number;
   contractionIntensity?: number;
   contractionFrequency?: number;
   fallDetected?: boolean;
+  inactivitySeconds?: number;
   [key: string]: any;
 }
 
+export type RiskLevel = 'YELLOW' | 'ORANGE' | 'RED';
+export type TriggerType =
+  | 'SOS_BUTTON'
+  | 'HIGH_STRESS'
+  | 'HIGH_HEART_RATE'
+  | 'LOW_SPO2'
+  | 'HIGH_TEMPERATURE'
+  | 'STRONG_CONTRACTIONS'
+  | 'ABNORMAL_FETAL_HEARTBEAT'
+  | 'FALL_DETECTED'
+  | 'MULTIPLE_RISK_FACTORS';
+
 export interface RuleResult {
   isTriggered: boolean;
-  triggerType: 'SOS_BUTTON' | 'HIGH_STRESS' | 'HIGH_HEART_RATE' | 'STRONG_CONTRACTIONS' | 'ABNORMAL_FETAL_HEARTBEAT' | 'FALL_DETECTED' | 'MULTIPLE_RISK_FACTORS';
+  triggerType: TriggerType;
   severity: 'low' | 'medium' | 'high' | 'critical';
+  riskLevel: RiskLevel;
   message: string;
 }
 
@@ -20,41 +38,39 @@ export interface AlertRule {
   check: (data: SensorData) => RuleResult | null;
 }
 
-// 1. High Heart Rate Rule
+// 1. Maternal Heart Rate Rule
 const HighHeartRateRule: AlertRule = {
-  name: 'High Maternal Heart Rate',
+  name: 'Maternal Heart Rate',
   check: (data) => {
-    if (data.maternalHeartRate && data.maternalHeartRate > 120) {
-      return {
-        isTriggered: true,
-        triggerType: 'HIGH_HEART_RATE',
-        severity: 'high',
-        message: `High maternal heart rate: ${data.maternalHeartRate} bpm.`,
-      };
-    }
-    return null;
-  },
-};
-
-// 2. Abnormal Fetal Heartbeat Rule
-const AbnormalFetalHeartbeatRule: AlertRule = {
-  name: 'Abnormal Fetal Heartbeat',
-  check: (data) => {
-    if (data.fetalHeartRate) {
-      if (data.fetalHeartRate < 110) {
+    if (data.maternalHeartRate) {
+      if (data.maternalHeartRate >= EMERGENCY_THRESHOLDS.maternalHeartRate.critical) {
         return {
           isTriggered: true,
-          triggerType: 'ABNORMAL_FETAL_HEARTBEAT',
+          triggerType: 'HIGH_HEART_RATE',
           severity: 'critical',
-          message: `Low fetal heart rate: ${data.fetalHeartRate} bpm (Normal: 110-160).`,
+          riskLevel: 'RED',
+          message: `Critical maternal heart rate: ${data.maternalHeartRate} BPM (Threshold: >= ${EMERGENCY_THRESHOLDS.maternalHeartRate.critical}).`,
         };
       }
-      if (data.fetalHeartRate > 160) {
+      if (data.maternalHeartRate >= EMERGENCY_THRESHOLDS.maternalHeartRate.highAlert) {
         return {
           isTriggered: true,
-          triggerType: 'ABNORMAL_FETAL_HEARTBEAT',
+          triggerType: 'HIGH_HEART_RATE',
           severity: 'high',
-          message: `High fetal heart rate: ${data.fetalHeartRate} bpm (Normal: 110-160).`,
+          riskLevel: 'ORANGE',
+          message: `Elevated maternal heart rate: ${data.maternalHeartRate} BPM (Threshold: >= ${EMERGENCY_THRESHOLDS.maternalHeartRate.highAlert}).`,
+        };
+      }
+      if (
+        data.maternalHeartRate >= EMERGENCY_THRESHOLDS.maternalHeartRate.highWarning ||
+        data.maternalHeartRate <= EMERGENCY_THRESHOLDS.maternalHeartRate.lowWarning
+      ) {
+        return {
+          isTriggered: true,
+          triggerType: 'HIGH_HEART_RATE',
+          severity: 'medium',
+          riskLevel: 'YELLOW',
+          message: `Maternal heart rate warning: ${data.maternalHeartRate} BPM.`,
         };
       }
     }
@@ -62,73 +78,178 @@ const AbnormalFetalHeartbeatRule: AlertRule = {
   },
 };
 
-// 3. High Stress Rule
-const HighStressRule: AlertRule = {
-  name: 'High Maternal Stress',
+// 2. SpO2 Oxygen Saturation Rule
+const SpO2Rule: AlertRule = {
+  name: 'SpO2 Saturation',
   check: (data) => {
-    if (data.stressLevel && data.stressLevel >= 80) {
+    if (data.spO2 !== undefined && data.spO2 !== null) {
+      if (data.spO2 <= EMERGENCY_THRESHOLDS.spO2.critical) {
+        return {
+          isTriggered: true,
+          triggerType: 'LOW_SPO2',
+          severity: 'critical',
+          riskLevel: 'RED',
+          message: `Critically low SpO2 saturation: ${data.spO2}% (Threshold: <= ${EMERGENCY_THRESHOLDS.spO2.critical}%).`,
+        };
+      }
+      if (data.spO2 <= EMERGENCY_THRESHOLDS.spO2.lowWarning) {
+        return {
+          isTriggered: true,
+          triggerType: 'LOW_SPO2',
+          severity: 'medium',
+          riskLevel: 'YELLOW',
+          message: `Low SpO2 saturation warning: ${data.spO2}%.`,
+        };
+      }
+    }
+    return null;
+  },
+};
+
+// 3. Body Temperature Rule
+const TemperatureRule: AlertRule = {
+  name: 'Body Temperature',
+  check: (data) => {
+    if (data.temperature) {
+      if (data.temperature >= EMERGENCY_THRESHOLDS.temperature.critical) {
+        return {
+          isTriggered: true,
+          triggerType: 'HIGH_TEMPERATURE',
+          severity: 'critical',
+          riskLevel: 'RED',
+          message: `Critically high maternal temperature: ${data.temperature}°C (Threshold: >= ${EMERGENCY_THRESHOLDS.temperature.critical}°C).`,
+        };
+      }
+      if (data.temperature >= EMERGENCY_THRESHOLDS.temperature.highWarning) {
+        return {
+          isTriggered: true,
+          triggerType: 'HIGH_TEMPERATURE',
+          severity: 'medium',
+          riskLevel: 'YELLOW',
+          message: `Elevated maternal temperature warning: ${data.temperature}°C.`,
+        };
+      }
+    }
+    return null;
+  },
+};
+
+// 4. Maternal Stress Level Rule
+const StressRule: AlertRule = {
+  name: 'Maternal Stress Level',
+  check: (data) => {
+    if (data.stressLevel !== undefined && data.stressLevel !== null) {
+      if (data.stressLevel >= EMERGENCY_THRESHOLDS.stressScore.critical) {
+        return {
+          isTriggered: true,
+          triggerType: 'HIGH_STRESS',
+          severity: 'critical',
+          riskLevel: 'RED',
+          message: `Extremely critical maternal stress score: ${data.stressLevel}/100.`,
+        };
+      }
+      if (data.stressLevel >= EMERGENCY_THRESHOLDS.stressScore.high) {
+        return {
+          isTriggered: true,
+          triggerType: 'HIGH_STRESS',
+          severity: 'high',
+          riskLevel: 'ORANGE',
+          message: `High maternal stress score: ${data.stressLevel}/100.`,
+        };
+      }
+      if (data.stressLevel >= EMERGENCY_THRESHOLDS.stressScore.warning) {
+        return {
+          isTriggered: true,
+          triggerType: 'HIGH_STRESS',
+          severity: 'medium',
+          riskLevel: 'YELLOW',
+          message: `Elevated maternal stress score warning: ${data.stressLevel}/100.`,
+        };
+      }
+    }
+    return null;
+  },
+};
+
+// 5. Contraction Pattern Rule
+const ContractionPatternRule: AlertRule = {
+  name: 'Contraction Pattern',
+  check: (data) => {
+    if (
+      (data.contractionIntensity && data.contractionIntensity >= EMERGENCY_THRESHOLDS.contractions.intensityCritical) ||
+      (data.contractionFrequency && data.contractionFrequency >= EMERGENCY_THRESHOLDS.contractions.frequencyCritical)
+    ) {
       return {
         isTriggered: true,
-        triggerType: 'HIGH_STRESS',
+        triggerType: 'STRONG_CONTRACTIONS',
+        severity: 'high',
+        riskLevel: 'RED',
+        message: `Severe contraction pattern: Intensity ${data.contractionIntensity || 'N/A'}%, Frequency ${data.contractionFrequency || 'N/A'}/hr.`,
+      };
+    }
+    if (
+      (data.contractionIntensity && data.contractionIntensity >= EMERGENCY_THRESHOLDS.contractions.intensityWarning) ||
+      (data.contractionFrequency && data.contractionFrequency >= EMERGENCY_THRESHOLDS.contractions.frequencyWarning)
+    ) {
+      return {
+        isTriggered: true,
+        triggerType: 'STRONG_CONTRACTIONS',
         severity: 'medium',
-        message: `High stress levels detected: ${data.stressLevel}%.`,
+        riskLevel: 'ORANGE',
+        message: `Strong contraction pattern detected: Intensity ${data.contractionIntensity || 'N/A'}%, Frequency ${data.contractionFrequency || 'N/A'}/hr.`,
       };
     }
     return null;
   },
 };
 
-// 4. Strong Contractions Rule
-const StrongContractionsRule: AlertRule = {
-  name: 'Strong Contractions',
-  check: (data) => {
-    if (data.contractionIntensity && data.contractionIntensity >= 80) {
-      return {
-        isTriggered: true,
-        triggerType: 'STRONG_CONTRACTIONS',
-        severity: 'high',
-        message: `Strong contraction intensity: ${data.contractionIntensity}%.`,
-      };
-    }
-    if (data.contractionFrequency && data.contractionFrequency >= 12) {
-      return {
-        isTriggered: true,
-        triggerType: 'STRONG_CONTRACTIONS',
-        severity: 'high',
-        message: `High contraction frequency: ${data.contractionFrequency} per hour.`,
-      };
-    }
-    return null;
-  },
-};
-
-// 5. Fall Detected Rule
+// 6. Fall Detected & Prolonged Inactivity Rule
 const FallDetectedRule: AlertRule = {
   name: 'Fall Detected',
   check: (data) => {
     if (data.fallDetected === true) {
+      const inactivity = data.inactivitySeconds || 0;
+      const inactivityMsg = inactivity > 0 ? ` with ${inactivity}s inactivity` : '';
       return {
         isTriggered: true,
         triggerType: 'FALL_DETECTED',
         severity: 'critical',
-        message: 'Accident/Fall detected by the maternal belt sensors.',
+        riskLevel: 'RED',
+        message: `Maternal fall event detected by belt sensors${inactivityMsg}. Immediate response required.`,
       };
     }
     return null;
   },
 };
 
-/**
- * Alert Engine Class managing rules list and checking sensor readings
- */
+// 7. Abnormal Fetal Heartbeat Rule
+const AbnormalFetalHeartbeatRule: AlertRule = {
+  name: 'Abnormal Fetal Heartbeat',
+  check: (data) => {
+    if (data.fetalHeartRate) {
+      if (data.fetalHeartRate < 110 || data.fetalHeartRate > 160) {
+        return {
+          isTriggered: true,
+          triggerType: 'ABNORMAL_FETAL_HEARTBEAT',
+          severity: 'critical',
+          riskLevel: 'RED',
+          message: `Abnormal fetal heartbeat: ${data.fetalHeartRate} BPM (Normal: 110-160 BPM).`,
+        };
+      }
+    }
+    return null;
+  },
+};
+
 export class AlertEngine {
-  // Modular list of active biometric rules. New rules can be appended here.
   private static rules: AlertRule[] = [
     HighHeartRateRule,
-    AbnormalFetalHeartbeatRule,
-    HighStressRule,
-    StrongContractionsRule,
+    SpO2Rule,
+    TemperatureRule,
+    StressRule,
+    ContractionPatternRule,
     FallDetectedRule,
+    AbnormalFetalHeartbeatRule,
   ];
 
   /**
@@ -137,7 +258,6 @@ export class AlertEngine {
   public static analyze(sensorData: SensorData): RuleResult | null {
     const triggeredResults: RuleResult[] = [];
 
-    // Evaluate each rule
     for (const rule of this.rules) {
       try {
         const result = rule.check(sensorData);
@@ -151,19 +271,32 @@ export class AlertEngine {
       return null;
     }
 
-    // Rule aggregation: "Multiple abnormal parameters together" -> MULTIPLE_RISK_FACTORS
+    // Rule aggregation: "Multiple abnormal parameters together" -> MULTIPLE_RISK_FACTORS & RED Risk
     if (triggeredResults.length >= 2) {
       const messages = triggeredResults.map((r) => r.message).join(' AND ');
       return {
         isTriggered: true,
         triggerType: 'MULTIPLE_RISK_FACTORS',
         severity: 'critical',
-        message: `Multiple abnormal parameters detected: ${messages}`,
+        riskLevel: 'RED',
+        message: `Multiple simultaneous abnormal parameters detected: ${messages}`,
       };
     }
 
-    // If only one rule is triggered, return its result
     return triggeredResults[0];
   }
+
+  /**
+   * Map trigger types to appropriate Risk Level if custom trigger is provided
+   */
+  public static getRiskLevelForTrigger(triggerType: string, severity?: string): RiskLevel {
+    if (triggerType === 'SOS_BUTTON' || triggerType === 'FALL_DETECTED' || triggerType === 'MULTIPLE_RISK_FACTORS') {
+      return 'RED';
+    }
+    if (severity === 'critical') return 'RED';
+    if (severity === 'high') return 'ORANGE';
+    return 'YELLOW';
+  }
 }
+
 export default AlertEngine;

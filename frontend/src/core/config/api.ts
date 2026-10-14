@@ -5,7 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // Emulator:     http://10.0.2.2:5000
 // USB + Wi-Fi:  http://<your-pc-lan-ip>:5000  (run `ipconfig` on Windows)
 // USB + adb reverse: http://localhost:5000   (after: adb reverse tcp:5000 tcp:5000)
-export const API_HOST = 'http://10.54.248.11:5000';
+export const API_HOST = 'http://10.39.252.12:5000';
 
 export const API_BASE_URL = `${API_HOST}/api`;
 export const SOCKET_URL = API_HOST;

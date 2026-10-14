@@ -1,26 +1,60 @@
 import mongoose from 'mongoose';
-import { User, EmergencyContacts, EmergencyAlert, EmergencySettings, IEmergencyAlert } from '../../infrastructure/database/models';
+import {
+  User,
+  EmergencyContacts,
+  EmergencyAlert,
+  EmergencySettings,
+  EmergencyEvent,
+  IEmergencyEvent,
+  IEmergencyAlert,
+} from '../../infrastructure/database/models';
 import { WhatsAppService } from '../../infrastructure/notification/whatsapp';
 import { FirebaseNotificationService } from '../../infrastructure/notification/fcm';
+import { EmergencyMessageGenerator } from '../../infrastructure/notification/emergencyMessageGenerator';
+import { EmergencyCallService, CallResponse } from './EmergencyCallService';
+import { AmbulanceService, DispatchResult } from './AmbulanceService';
+import { RiskLevel, TriggerType, AlertEngine } from './AlertEngine';
+import { EMERGENCY_THRESHOLDS } from '../../config/emergencyThresholds';
+
+export interface ProcessAlertParams {
+  userId: string;
+  triggerType: TriggerType | string;
+  riskLevel?: RiskLevel;
+  sensorSnapshot?: Record<string, any>;
+  location?: { latitude: number; longitude: number; isLastKnown?: boolean };
+  customMessage?: string;
+}
+
+export interface EmergencyProcessResult {
+  alert: IEmergencyAlert;
+  event: IEmergencyEvent;
+  riskLevel: RiskLevel;
+  whatsappSent: boolean;
+  pushSent: boolean;
+  callInitiated: boolean;
+  callDetails?: CallResponse;
+  ambulanceStatus?: DispatchResult;
+  isDeduplicated: boolean;
+}
 
 export class EmergencyService {
   /**
-   * Main orchestrator for raising a maternal emergency alert.
+   * Main orchestrator for evaluating, deduplicating, and responding to maternal emergencies.
    */
-  public static async processAlert(params: {
-    userId: string;
-    triggerType: 'SOS_BUTTON' | 'HIGH_STRESS' | 'HIGH_HEART_RATE' | 'STRONG_CONTRACTIONS' | 'ABNORMAL_FETAL_HEARTBEAT' | 'FALL_DETECTED' | 'MULTIPLE_RISK_FACTORS';
-    sensorSnapshot?: Record<string, any>;
-    location?: { latitude: number; longitude: number; text?: string };
-    customMessage?: string;
-  }): Promise<{ alert: IEmergencyAlert; whatsappSent: boolean; pushSent: boolean }> {
+  public static async processAlert(params: ProcessAlertParams): Promise<EmergencyProcessResult> {
     const { userId, triggerType, sensorSnapshot = {}, location, customMessage } = params;
-
-    console.log(`🚨 [EmergencyService] Processing emergency alert for User: ${userId}, Type: ${triggerType}`);
-
     const userOid = new mongoose.Types.ObjectId(userId);
 
-    // 1. Fetch or initialize Emergency Settings
+    console.log(`🚨 [EmergencyService Audit] Processing emergency trigger for User: ${userId}, Type: ${triggerType}`);
+
+    // 1. Load User Details
+    const user = await User.findById(userId);
+    if (!user) {
+      console.error(`❌ [EmergencyService Audit] User ${userId} not found.`);
+      throw new Error('User not found.');
+    }
+
+    // 2. Fetch or Initialize Settings
     let settings = await EmergencySettings.findOne({ userId: userOid });
     if (!settings) {
       settings = new EmergencySettings({
@@ -33,156 +67,253 @@ export class EmergencyService {
       await settings.save();
     }
 
-    // 2. Validate trigger permission based on settings
+    // 3. Settings Validation
     if (triggerType === 'SOS_BUTTON' && !settings.sosButtonEnabled) {
-      console.log('🛑 [EmergencyService] Alert cancelled: SOS button triggers are disabled in user settings.');
+      console.log('🛑 [EmergencyService Audit] SOS button triggers disabled in user settings.');
       throw new Error('SOS alerts are disabled in settings.');
     }
     if (triggerType !== 'SOS_BUTTON' && !settings.autoAlertsEnabled) {
-      console.log('🛑 [EmergencyService] Alert cancelled: Automated trigger alerts are disabled in user settings.');
+      console.log('🛑 [EmergencyService Audit] Automated alerts disabled in user settings.');
       throw new Error('Automated alerts are disabled in settings.');
     }
 
-    // 3. Retrieve Patient/User Details
-    const user = await User.findById(userId);
-    if (!user) {
-      console.error(`❌ [EmergencyService] User ${userId} not found.`);
-      throw new Error('User not found.');
+    // 4. Determine Risk Level
+    const derivedRiskLevel: RiskLevel =
+      params.riskLevel ||
+      AlertEngine.getRiskLevelForTrigger(triggerType, sensorSnapshot?.severity);
+
+    // 5. Deduplication & Cooldown Check (30 seconds window)
+    const cooldownCutoff = new Date(Date.now() - EMERGENCY_THRESHOLDS.cooldownPeriodMs);
+    let activeEvent = await EmergencyEvent.findOne({
+      userId: userOid,
+      status: 'active',
+      updatedAt: { $gte: cooldownCutoff },
+    });
+
+    let isDeduplicated = false;
+
+    if (activeEvent) {
+      console.log(`ℹ️ [EmergencyService Audit] Deduplicated event active for user ${userId} within 30s cooldown. Updating session.`);
+      isDeduplicated = true;
+      activeEvent.triggerDetails = customMessage || activeEvent.triggerDetails;
+      if (sensorSnapshot.maternalHeartRate !== undefined) activeEvent.heartRate = sensorSnapshot.maternalHeartRate;
+      if (sensorSnapshot.spO2 !== undefined) activeEvent.spo2 = sensorSnapshot.spO2;
+      if (sensorSnapshot.temperature !== undefined) activeEvent.temperature = sensorSnapshot.temperature;
+      if (sensorSnapshot.stressLevel !== undefined) activeEvent.stressScore = sensorSnapshot.stressLevel;
+      if (location) {
+        activeEvent.latitude = location.latitude;
+        activeEvent.longitude = location.longitude;
+        activeEvent.locationTimestamp = new Date();
+      }
+      // Upgrade risk level if higher priority
+      if (derivedRiskLevel === 'RED' && activeEvent.riskLevel !== 'RED') {
+        activeEvent.riskLevel = 'RED';
+      }
+      await activeEvent.save();
+    } else {
+      // Create new Emergency Event
+      activeEvent = new EmergencyEvent({
+        userId: userOid,
+        triggerType,
+        riskLevel: derivedRiskLevel,
+        triggerDetails: customMessage || `Trigger: ${triggerType}`,
+        heartRate: sensorSnapshot.maternalHeartRate || sensorSnapshot.heartRate,
+        spo2: sensorSnapshot.spO2,
+        temperature: sensorSnapshot.temperature,
+        stressScore: sensorSnapshot.stressLevel || sensorSnapshot.stressScore,
+        contractionStatus: sensorSnapshot.contractionIntensity
+          ? `${sensorSnapshot.contractionIntensity}% Intensity`
+          : undefined,
+        fallDetected: sensorSnapshot.fallDetected || triggerType === 'FALL_DETECTED',
+        latitude: location?.latitude,
+        longitude: location?.longitude,
+        locationTimestamp: location ? new Date() : undefined,
+        status: 'active',
+      });
+      await activeEvent.save();
     }
 
-    // 4. Format the location and reasons
-    const locationString = location
-      ? `Lat: ${location.latitude}, Lng: ${location.longitude} (https://maps.google.com/?q=${location.latitude},${location.longitude})`
-      : 'Not Available (Automatic Sensor Trigger)';
-
-    const triggerLabel = this.getTriggerLabel(triggerType);
-    const alertMessage = customMessage || `Emergency detected on Smart Maternal Belt. Trigger: ${triggerLabel}.`;
-
-    // 5. Determine severity based on trigger type
-    const severity = this.getSeverityForTrigger(triggerType);
-
-    // 6. Create and Save Emergency Alert
+    // Also maintain backwards-compatible IEmergencyAlert model
     const alert = new EmergencyAlert({
       userId: userOid,
       triggerType,
-      severity,
-      message: alertMessage,
+      severity: derivedRiskLevel === 'RED' ? 'critical' : derivedRiskLevel === 'ORANGE' ? 'high' : 'medium',
+      message: customMessage || `Emergency Alert: ${triggerType} (${derivedRiskLevel} Risk)`,
       sensorSnapshot,
       status: 'active',
       notificationsSent: { push: false, whatsapp: false },
     });
     await alert.save();
 
-    // 7. Load Emergency Contacts
-    const contactDoc = await EmergencyContacts.findOne({ userId: userOid });
-    const contacts = contactDoc?.contacts || [];
-
+    // 6. Action Execution according to Risk Level
     let whatsappSuccess = false;
     let pushSuccess = false;
+    let callSuccess = false;
+    let callDetailsResult: CallResponse | undefined;
+    let ambulanceDispatchResult: DispatchResult | undefined;
 
-    // 8. Send WhatsApp Messages to Emergency Contacts if enabled
-    if (settings.whatsappAlertsEnabled && contacts.length > 0) {
-      try {
-        const formattedMsg = WhatsAppService.compileMessage({
-          patientName: user.name,
-          trigger: triggerLabel,
-          timestamp: new Date().toLocaleString(),
-          location: locationString,
-        });
+    // Load Emergency Contacts
+    const contactDoc = await EmergencyContacts.findOne({ userId: userOid });
+    const contacts = contactDoc?.contacts || [];
+    // Sort contacts by priority
+    contacts.sort((a, b) => a.priority - b.priority);
 
-        // Map contacts for the sender utility
-        const whatsappRecipients = contacts.map((c) => ({
-          name: c.name,
-          whatsapp: c.whatsapp,
-        }));
+    if (derivedRiskLevel === 'YELLOW') {
+      console.log(`🟡 [EmergencyService Audit] YELLOW Risk Level recorded for User: ${userId}. Monitoring mode active. Contacts not notified.`);
+    } else if (derivedRiskLevel === 'ORANGE' || derivedRiskLevel === 'RED') {
+      // Compile message using EmergencyMessageGenerator
+      const emergencyMessage = EmergencyMessageGenerator.generate({
+        patientName: user.name,
+        triggerReason: customMessage || triggerType,
+        riskLevel: derivedRiskLevel,
+        heartRate: sensorSnapshot.maternalHeartRate || sensorSnapshot.heartRate,
+        spo2: sensorSnapshot.spO2,
+        temperature: sensorSnapshot.temperature,
+        stressScore: sensorSnapshot.stressLevel || sensorSnapshot.stressScore,
+        contractionStatus: sensorSnapshot.contractionIntensity ? `${sensorSnapshot.contractionIntensity}%` : undefined,
+        latitude: location?.latitude,
+        longitude: location?.longitude,
+        isLastKnownLocation: location?.isLastKnown || false,
+      });
 
-        whatsappSuccess = await WhatsAppService.sendAlertToContacts(whatsappRecipients, formattedMsg);
-      } catch (err) {
-        console.error('❌ [EmergencyService] WhatsApp delivery failed:', err);
+      // Send WhatsApp to contacts if enabled
+      if (settings.whatsappAlertsEnabled && contacts.length > 0 && !isDeduplicated) {
+        try {
+          const recipients = contacts.map((c) => ({ name: c.name, whatsapp: c.whatsapp || c.phone }));
+          whatsappSuccess = await WhatsAppService.sendAlertToContacts(recipients, emergencyMessage);
+          activeEvent.emergencyContactsNotified = whatsappSuccess;
+          console.log(`✅ [EmergencyService Audit] Contact Notification Sent: ${whatsappSuccess}`);
+        } catch (err) {
+          console.error('❌ [EmergencyService Audit] WhatsApp notification delivery failed:', err);
+        }
       }
-    } else {
-      console.log('ℹ️ [EmergencyService] WhatsApp alerts skipped (disabled or no contacts configured).');
-    }
 
-    // 9. Send Push Notification to the Patient's App if enabled
-    if (settings.pushNotificationsEnabled) {
-      try {
-        const pushPayload = {
-          title: '🚨 EMERGENCY ALERT TRIGGERED',
-          body: `Emergency Alert triggered: ${triggerLabel}. Contacts are being notified.`,
-          data: {
-            alertId: alert._id.toString(),
-            triggerType,
-            severity,
-          },
-        };
-
-        // Simulated token or check for registered token
-        const mockDeviceToken = `fcm_token_${userId}`;
-        pushSuccess = await FirebaseNotificationService.sendPushNotification(mockDeviceToken, pushPayload);
-      } catch (err) {
-        console.error('❌ [EmergencyService] Push notification delivery failed:', err);
+      // Send Push Notification
+      if (settings.pushNotificationsEnabled && !isDeduplicated) {
+        try {
+          const pushPayload = {
+            title: `🚨 ${derivedRiskLevel} EMERGENCY ALERT`,
+            body: customMessage || `Emergency detected (${triggerType}). Emergency contacts notified.`,
+            data: {
+              alertId: alert._id.toString(),
+              eventId: activeEvent._id.toString(),
+              riskLevel: derivedRiskLevel,
+            },
+          };
+          pushSuccess = await FirebaseNotificationService.sendPushNotification(`fcm_token_${userId}`, pushPayload);
+        } catch (err) {
+          console.error('❌ [EmergencyService Audit] Push notification failed:', err);
+        }
       }
-    } else {
-      console.log('ℹ️ [EmergencyService] Push notifications skipped (disabled).');
-    }
 
-    // 10. Update notification delivery status flags on the Alert record
-    alert.notificationsSent = {
-      push: pushSuccess,
-      whatsapp: whatsappSuccess,
-    };
-    await alert.save();
+      // RED Level Specific Actions: Call Priority Contact & Ambulance Workflow
+      if (derivedRiskLevel === 'RED') {
+        const primaryContact = contacts[0];
+        if (primaryContact) {
+          try {
+            console.log(`📞 [EmergencyService Audit] Call Initiated to Priority Contact: ${primaryContact.name} (${primaryContact.phone})`);
+            callDetailsResult = await EmergencyCallService.initiateCall({
+              userId,
+              recipientName: primaryContact.name,
+              phoneNumber: primaryContact.phone,
+              callType: 'PRIMARY_CONTACT',
+              eventId: activeEvent._id.toString(),
+            });
+            callSuccess = callDetailsResult.success;
+            activeEvent.callsInitiated = callSuccess;
+          } catch (callErr) {
+            console.error('❌ [EmergencyService Audit] Call initiation failed:', callErr);
+          }
+        }
+
+        // Emergency Service / Ambulance Dispatch Workflow
+        try {
+          console.log(`🚑 [EmergencyService Audit] Emergency Service Requested`);
+          ambulanceDispatchResult = await AmbulanceService.dispatchEmergencyResponse({
+            userId,
+            patientName: user.name,
+            triggerReason: customMessage || triggerType,
+            riskLevel: derivedRiskLevel,
+            latitude: location?.latitude,
+            longitude: location?.longitude,
+          });
+          activeEvent.emergencyServiceStatus = 'pending';
+        } catch (ambErr) {
+          console.error('❌ [EmergencyService Audit] Ambulance dispatch failed:', ambErr);
+          activeEvent.emergencyServiceStatus = 'failed';
+        }
+      }
+
+      await activeEvent.save();
+      alert.notificationsSent = { push: pushSuccess, whatsapp: whatsappSuccess };
+      await alert.save();
+    }
 
     return {
       alert,
+      event: activeEvent,
+      riskLevel: derivedRiskLevel,
       whatsappSent: whatsappSuccess,
       pushSent: pushSuccess,
+      callInitiated: callSuccess,
+      callDetails: callDetailsResult,
+      ambulanceStatus: ambulanceDispatchResult,
+      isDeduplicated,
     };
   }
 
   /**
-   * Helper to translate trigger keys into readable titles
+   * Cancel an active emergency event
    */
-  private static getTriggerLabel(triggerType: string): string {
-    switch (triggerType) {
-      case 'SOS_BUTTON':
-        return 'Manual SOS Button Double-Pressed';
-      case 'HIGH_STRESS':
-        return 'Critical Maternal Stress Level';
-      case 'HIGH_HEART_RATE':
-        return 'Abnormally High Maternal Heart Rate';
-      case 'STRONG_CONTRACTIONS':
-        return 'Excessive / Strong Contractions Detected';
-      case 'ABNORMAL_FETAL_HEARTBEAT':
-        return 'Fetal Distress: Abnormal Heartbeat';
-      case 'FALL_DETECTED':
-        return 'Maternal Fall Event Detected';
-      case 'MULTIPLE_RISK_FACTORS':
-        return 'Multiple Biometric Risk Factors Triggered';
-      default:
-        return triggerType;
+  public static async cancelEmergencyEvent(eventId: string, userId: string, reason?: string): Promise<IEmergencyEvent> {
+    console.log(`🛑 [EmergencyService Audit] Emergency Cancelled for Event: ${eventId} by User: ${userId}`);
+    const event = await EmergencyEvent.findOne({
+      _id: new mongoose.Types.ObjectId(eventId),
+      userId: new mongoose.Types.ObjectId(userId),
+    });
+
+    if (!event) {
+      throw new Error('Active emergency event not found.');
     }
+
+    event.status = 'cancelled';
+    event.resolvedAt = new Date();
+    event.triggerDetails += ` (Cancelled: ${reason || 'User marked safe'})`;
+    await event.save();
+
+    return event;
   }
 
   /**
-   * Helper to map trigger types to relative severity levels
+   * Resolve an active emergency event
    */
-  private static getSeverityForTrigger(triggerType: string): 'low' | 'medium' | 'high' | 'critical' {
-    switch (triggerType) {
-      case 'SOS_BUTTON':
-      case 'FALL_DETECTED':
-      case 'ABNORMAL_FETAL_HEARTBEAT':
-      case 'MULTIPLE_RISK_FACTORS':
-        return 'critical';
-      case 'HIGH_HEART_RATE':
-      case 'STRONG_CONTRACTIONS':
-        return 'high';
-      case 'HIGH_STRESS':
-        return 'medium';
-      default:
-        return 'low';
+  public static async resolveEmergencyEvent(eventId: string, userId: string): Promise<IEmergencyEvent> {
+    console.log(`✅ [EmergencyService Audit] Emergency Resolved for Event: ${eventId}`);
+    const event = await EmergencyEvent.findOne({
+      _id: new mongoose.Types.ObjectId(eventId),
+      userId: new mongoose.Types.ObjectId(userId),
+    });
+
+    if (!event) {
+      throw new Error('Emergency event not found.');
     }
+
+    event.status = 'resolved';
+    event.resolvedAt = new Date();
+    await event.save();
+
+    return event;
+  }
+
+  /**
+   * Retrieve active emergency event for user
+   */
+  public static async getActiveEmergency(userId: string): Promise<IEmergencyEvent | null> {
+    return await EmergencyEvent.findOne({
+      userId: new mongoose.Types.ObjectId(userId),
+      status: 'active',
+    }).sort({ createdAt: -1 });
   }
 }
+
 export default EmergencyService;

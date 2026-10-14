@@ -14,6 +14,12 @@ const httpServer = createServer(app);
 app.use(cors({ origin: '*' }));
 app.use(express.json());
 
+// Request logger middleware for debugging
+app.use((req, res, next) => {
+  console.log(`📡 [${new Date().toLocaleTimeString()}] ${req.method} ${req.url}`);
+  next();
+});
+
 // 2. Register REST API Routes
 app.use('/api', router);
 

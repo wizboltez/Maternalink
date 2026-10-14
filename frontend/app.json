@@ -1,4 +1,9 @@
 {
   "name": "Maternalink",
-  "displayName": "Maternalink"
+  "displayName": "Maternalink",
+  "extra": {
+    "eas": {
+      "projectId": "2adea2b3-87d4-48ff-8877-0c769cf938d8"
+    }
+  }
 }

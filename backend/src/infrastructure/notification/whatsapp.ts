@@ -80,7 +80,15 @@ export class TwilioWhatsAppProvider implements IWhatsAppProvider {
       return false;
     }
 
-    const cleanTo = to.startsWith('whatsapp:') ? to : `whatsapp:${to}`;
+    let normalizedTo = to.trim();
+    if (!normalizedTo.startsWith('+') && !normalizedTo.startsWith('whatsapp:')) {
+      if (normalizedTo.length === 10) {
+        normalizedTo = `+91${normalizedTo}`;
+      } else {
+        normalizedTo = `+${normalizedTo}`;
+      }
+    }
+    const cleanTo = normalizedTo.startsWith('whatsapp:') ? normalizedTo : `whatsapp:${normalizedTo}`;
     const cleanFrom = this.fromNumber.startsWith('whatsapp:') ? this.fromNumber : `whatsapp:${this.fromNumber}`;
 
     const url = `https://api.twilio.com/2010-04-01/Accounts/${this.sid}/Messages.json`;

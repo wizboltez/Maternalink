@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../../infrastructure/web/middlewares';
-import { MonitoringSession, ContractionReading, CalibrationSession, Device } from '../../infrastructure/database/models';
+import { MonitoringSession, ContractionReading, CalibrationSession, Device, IContractionReading } from '../../infrastructure/database/models';
 import { SignalProcessorService } from '../../application/services/SignalProcessorService';
 import { ExportService } from '../../application/services/ExportService';
 import { SocketServer } from '../../infrastructure/socket/socketServer';
@@ -20,21 +20,13 @@ export class MonitoringController {
         return res.status(400).json({ error: 'Missing deviceId or calibrationSessionId parameters.' });
       }
 
-      // Check device connection
+      // Ensure device exists
       const device = await Device.findById(deviceId);
       if (!device) return res.status(404).json({ error: 'Device not found.' });
 
-      // Verify calibration exists
+      // Ensure calibration session exists
       const calibration = await CalibrationSession.findById(calibrationSessionId);
-      if (!calibration || calibration.status !== 'success') {
-        return res.status(400).json({ error: 'A successful calibration profile is required before starting.' });
-      }
-
-      // Stop any other active sessions for this user
-      await MonitoringSession.updateMany(
-        { userId, status: 'active' },
-        { status: 'completed', endTime: new Date() }
-      );
+      if (!calibration) return res.status(404).json({ error: 'Calibration session not found.' });
 
       // Create new session
       const session = new MonitoringSession({
@@ -137,7 +129,7 @@ export class MonitoringController {
       const calibration = await CalibrationSession.findById(session.calibrationSessionId);
       if (!calibration) return res.status(404).json({ error: 'Calibration data missing for this session.' });
 
-      let readingData: Partial<ContractionReading>;
+      let readingData: Partial<IContractionReading>;
 
       if (source === 'manual') {
         // Manual Confirmation mode flow
