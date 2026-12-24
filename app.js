@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
 
-const backendDist = path.join(__dirname, "backend", "dist", "index.js");
+const backendDist = path.join(__dirname, "backend", "dist", "backend", "src", "index.js");
 
 if (fs.existsSync(backendDist)) {
   require(backendDist);

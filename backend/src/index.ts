@@ -3,9 +3,9 @@ import cors from 'cors';
 import { createServer } from 'http';
 import mongoose from 'mongoose';
 import { env } from './config/env';
-import router from './presentation/routes';
-import { SocketServer } from './infrastructure/socket/socketServer';
-import { errorHandler } from './infrastructure/web/middlewares';
+import router from './routes';
+import { SocketServer } from './services/socketServer';
+import { errorHandler } from './middleware/middlewares';
 
 const app = express();
 const httpServer = createServer(app);
@@ -16,7 +16,7 @@ app.use(express.json());
 
 // Request logger middleware for debugging
 app.use((req, res, next) => {
-  console.log(`📡 [${new Date().toLocaleTimeString()}] ${req.method} ${req.url}`);
+  console.log(`ðŸ“¡ [${new Date().toLocaleTimeString()}] ${req.method} ${req.url}`);
   next();
 });
 
@@ -38,19 +38,19 @@ app.use(errorHandler);
 // 5. Connect to MongoDB and Start Server
 const startServer = async () => {
   try {
-    console.log('🔄 Connecting to MongoDB...');
+    console.log('ðŸ”„ Connecting to MongoDB...');
     await mongoose.connect(env.MONGODB_URI);
-    console.log('✅ MongoDB connected successfully.');
+    console.log('âœ… MongoDB connected successfully.');
 
     // Initialize WebSockets
     SocketServer.init(httpServer);
-    console.log('🔌 Socket.IO Server initialized.');
+    console.log('ðŸ”Œ Socket.IO Server initialized.');
 
     httpServer.listen(env.PORT, '0.0.0.0', () => {
-      console.log(`🚀 Maternalink Backend running in ${env.NODE_ENV} mode on port ${env.PORT}`);
+      console.log(`ðŸš€ Maternalink Backend running in ${env.NODE_ENV} mode on port ${env.PORT}`);
     });
   } catch (error) {
-    console.error('❌ Failed to start server:', error);
+    console.error('âŒ Failed to start server:', error);
     process.exit(1);
   }
 };
